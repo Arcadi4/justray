@@ -209,10 +209,13 @@ func (p *proxyOutbound) replace(next *nodeRuntime, keep bool) error {
 	return nil
 }
 
-func (p *proxyOutbound) swap(ctx, lifetime context.Context, config outbound.Config, keep bool) error {
+func (p *proxyOutbound) swap(ctx, lifetime context.Context, config outbound.Config, keep bool, checkURL string) error {
 	lifetime, cancel := context.WithCancel(lifetime)
 	stop := context.AfterFunc(ctx, cancel)
 	next, err := start(lifetime, p.router, p.logger, outbound.Tag, config)
+	if err == nil && checkURL != "" {
+		err = checkRelay(ctx, next, checkURL)
+	}
 	if !stop() || err != nil {
 		cancel()
 		_ = next.close()

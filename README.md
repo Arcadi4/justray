@@ -104,6 +104,8 @@ If you install JustRay via a package manager (except winget) or a script, you ca
 - `justray status [--json]`: show connection status
 - `justray logs [daemon | engine] [-f]`: view logs
 
+While connected, the daemon sends a HEAD request through the active relay to the configured probe URL once a minute. After a failure it retries twice at 10-second intervals. If all three checks fail, it clears the DNS cache and tests a fresh connection to the same node. Only a working replacement receives new traffic. Existing connections and the TUN interface stay open. WireGuard endpoints skip these checks.
+
 #### Subscriptions & Nodes
 
 `justray subscription <command>` or `justray sub <command>`

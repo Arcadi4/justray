@@ -34,6 +34,7 @@ type box struct {
 	settings   domain.Settings // settings used to build the running instance
 	logPath    string
 	probeSlots chan struct{}
+	health     relayHealth
 
 	inst        *sbox.Box
 	tun         bool
@@ -61,6 +62,10 @@ func (e *box) Apply(ctx context.Context, spec Spec) error {
 	nodeChanged := e.nodeID != spec.Node.ID
 	tunChanged := spec.Tun != e.tun
 	proxyChanged := (e.systemProxy != nil) != spec.systemProxy()
+	// Join the old check before changing the runtime. A failed hot swap
+	// leaves the previous relay in service, so resume monitoring that node.
+	e.health.stop()
+	defer e.watchRelay()
 	switch {
 	case e.inst == nil || proxyChanged || configChanged && tunChanged || rebuilds(e.settings, spec.Settings, spec.Tun):
 		if err := e.Stop(); err != nil {
@@ -68,7 +73,7 @@ func (e *box) Apply(ctx context.Context, spec Spec) error {
 		}
 		err = e.start(ctx, spec, config)
 	case configChanged:
-		err = e.swap(ctx, config, !nodeChanged && spec.Node.ID != "")
+		err = e.swap(ctx, config, !nodeChanged && spec.Node.ID != "", "")
 	case tunChanged && spec.Tun:
 		err = e.tunAdd(ctx)
 	case tunChanged:
@@ -79,6 +84,7 @@ func (e *box) Apply(ctx context.Context, spec Spec) error {
 			e.proxy().interrupt()
 		}
 		e.node, e.nodeID = key, spec.Node.ID
+		e.health.node, e.health.url = spec.Node, spec.Settings.ProbeURL
 	}
 	return err
 }
@@ -169,8 +175,8 @@ func (e *box) proxy() *proxyOutbound {
 	return managed.(*proxyOutbound)
 }
 
-func (e *box) swap(ctx context.Context, config outbound.Config, keep bool) error {
-	if err := e.proxy().swap(ctx, e.runtime, config, keep); err != nil {
+func (e *box) swap(ctx context.Context, config outbound.Config, keep bool, checkURL string) error {
+	if err := e.proxy().swap(ctx, e.runtime, config, keep, checkURL); err != nil {
 		return err
 	}
 	if invalidator, ok := e.inst.Router().(adapter.ReachabilityInvalidator); ok {
@@ -236,6 +242,8 @@ func (e *box) Stop() error {
 	if e.inst == nil {
 		return nil
 	}
+	e.health.stop()
+	e.health = relayHealth{}
 	defer e.cancel()
 	var err error
 	if e.systemProxy != nil {
